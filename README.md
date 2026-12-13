@@ -97,7 +97,8 @@ Then a dialog shows the files, the textures and that check, and uploads only if 
 A client that can't show the dialog can't upload.
 
 `upload_assets` sends each file to Open Cloud's Assets API and waits for Roblox to process it, so
-nothing happens in Studio: put the results in a place with the Roblox Studio MCP's `insert_asset`.
+nothing happens in Studio. Each model comes back with Luau that inserts it: run it with the Roblox
+Studio MCP's `execute_luau`. Put other assets in a place with its `insert_asset`.
 `paths` is a list of files and/or folders (every supported file directly inside). A folder with a
 mesh in it leaves out its images, since they're the mesh's textures. One failed upload doesn't
 stop the rest; each file gets its asset id or its error.
