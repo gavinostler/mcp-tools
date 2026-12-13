@@ -2,6 +2,7 @@
 import os
 import tempfile
 
+from mcp_tools import assets
 from mcp_tools.assets import TYPES, expand
 
 
@@ -22,6 +23,25 @@ def test_expand():
             pass
 
 
+def test_model_luau():
+    """Every uploaded model comes back with Luau that inserts it; other assets don't. No network."""
+    fake = lambda name, data, ctype, kind, key, who: {"assetId": "42", "assetType": kind,
+                                                      "name": name, "moderation": "approved"}
+    real, assets.upload = assets.upload, fake
+    try:
+        todo = {"C:/x/car.fbx": [("car", b"", "model/fbx", "Model")],
+                "C:/x/song.mp3": [("song", b"", "audio/mpeg", "Audio")],
+                "C:/x/big.obj": [("big_1", b"", "", "Model"), ("big_2", b"", "", "Model")]}
+        out = assets.upload_many({"todo": todo, "key": "", "creator": {}})
+    finally:
+        assets.upload = real
+    car = out["C:/x/car.fbx"]["luau"]
+    assert "{42}" in car and '"car"' in car and "GetChildren() do d.Parent = model" in car
+    assert "luau" not in out["C:/x/song.mp3"]
+    assert 'IsA("BasePart")' in out["C:/x/big.obj"]["luau"]
+
+
 if __name__ == "__main__":
     test_expand()
+    test_model_luau()
     print("ok")

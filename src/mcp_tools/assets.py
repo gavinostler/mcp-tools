@@ -3,8 +3,9 @@ involved. The mcp-tools `upload_assets` tool, or:
     python -m mcp_tools.assets <file or folder>... [--creator ID | --creator group:ID]
 Needs an Open Cloud API key with the Assets API's read and write permissions in ROBLOX_API_KEY.
 The creator defaults to ROBLOX_CREATOR, else the key's owner. Images upload as Image assets (ids
-usable as textures). It lists what it will upload and asks for "y" at the terminal. An OBJ is converted to GLB (split to fit 20 MB) and comes back with Luau that
-puts all of it in one Model; insert other models with the Roblox Studio MCP's insert_asset.
+usable as textures). It lists what it will upload and asks for "y" at the terminal. An OBJ is
+converted to GLB (split to fit 20 MB). Every model comes back with Luau that inserts it into
+Studio: run it with the Roblox Studio MCP's execute_luau.
 """
 import argparse
 import json
@@ -149,20 +150,25 @@ def upload(name: str, data: bytes, ctype: str, asset_type: str, key: str, creato
             "moderation": state.removeprefix("MODERATION_STATE_").lower()}
 
 
-def insert_luau(name: str, ids: list[str]) -> str:
-    """Luau for Studio's Edit DataModel: every part of the uploaded models `ids` in one Model in
-    Workspace, where the file put them (insert_asset would move each model on its own)."""
+def insert_luau(name: str, ids: list[str], parts_only: bool = False) -> str:
+    """Luau for Studio's Edit DataModel: the uploaded models `ids` in one Model in Workspace, where
+    the file put them (insert_asset would move each model on its own). `parts_only` keeps just
+    their parts, flattened (an OBJ split into several GLBs)."""
+    if parts_only:
+        move = """for _, d in got:GetDescendants() do
+		if d:IsA("BasePart") then d.Parent = model end
+	end"""
+    else:
+        move = "for _, d in got:GetChildren() do d.Parent = model end"
     return f"""local model = Instance.new("Model")
 model.Name = {json.dumps(name)}
 for _, id in {{{", ".join(ids)}}} do
 	local got = game:GetService("InsertService"):LoadAsset(id)
-	for _, d in got:GetDescendants() do
-		if d:IsA("BasePart") then d.Parent = model end
-	end
+	{move}
 	got:Destroy()
 end
 model.Parent = workspace
-return #model:GetChildren() .. " parts in " .. model:GetFullName()"""
+return #model:GetChildren() .. " {"parts" if parts_only else "items"} in " .. model:GetFullName()"""
 
 
 def jobs_for(path: str) -> list[tuple[str, bytes, str, str]]:
@@ -246,7 +252,7 @@ def summary(plan: dict) -> str:
 
 def upload_many(plan: dict, on_done=None) -> dict:
     """Upload what prepare() planned, a few at a time. Returns {path: result or {"error": ...}};
-    an OBJ split into several GLBs gets "assetIds" and "luau" (insert_luau).
+    a model also gets "luau" (insert_luau), and an OBJ split into several GLBs "assetIds".
     on_done(done, count, path) is called as each upload finishes."""
     todo, key, who = plan["todo"], plan["key"], plan["creator"]
     count = sum(len(j) for j in todo.values())
@@ -267,7 +273,9 @@ def upload_many(plan: dict, on_done=None) -> dict:
     out = {}
     for f, parts in done.items():
         if ext(f) != ".obj":
-            out[f] = parts[0]
+            r = out[f] = parts[0]
+            if r.get("assetType") == "Model":
+                r["luau"] = insert_luau(os.path.splitext(os.path.basename(f))[0], [r["assetId"]])
             continue
         bad = [f"{p['name']}: {p['error']}" for p in parts if "error" in p]
         name = os.path.splitext(os.path.basename(f))[0]
@@ -275,7 +283,7 @@ def upload_many(plan: dict, on_done=None) -> dict:
         out[f] = {"error": "; ".join(bad), "uploaded": ids} if bad else {
             "assetIds": ids, "assetType": "Model", "name": name,
             "moderation": ",".join(sorted({p["moderation"] for p in parts})),
-            "luau": insert_luau(name, ids)}
+            "luau": insert_luau(name, ids, parts_only=True)}
     return out
 
 
