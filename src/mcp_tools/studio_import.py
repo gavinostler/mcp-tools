@@ -1,7 +1,7 @@
 """Import files through Roblox Studio's own importer (File > Import), as a person would: meshes
 (FBX/OBJ/GLB/GLTF), images, audio and video.
 
-import_many(paths) / import_model(path) (the mcp-tools `studio_import` tool), or:
+import_many(paths) / import_files(paths) (the mcp-tools `studio_import` tool), or:
     python -m mcp_tools.studio_import <file or folder>... [--window W] [--no-input] [--wait-for-click]
 Windows only. `window` picks the Studio window (see studio.pick; needed when several are open),
 which must be in Edit mode (not playtesting: the caller checks). wait_for_click: if Windows won't
@@ -15,7 +15,9 @@ It still brings the Studio window to the front, as File > Import works on the ac
 only presses a key while that window is in front.
 
 Drives: Ctrl+M -> file dialog (Windows' own, or RustyFiles' picker where RustyFiles replaces it)
--> "Import Preview" window -> Import. A mesh always gets the Import Preview; another kind of file may go straight from the file dialog to Studio's
+-> "Import Preview" window -> Import. Several files from one folder are picked together in one
+file dialog; Studio lists them in its Import Queue panel instead, whose Import button starts them
+all. A single mesh always gets the Import Preview; another kind of file may go straight from the file dialog to Studio's
 Import Queue, and then there's nothing more to click. The importer's settings are left exactly as
 they are. Returning means the importer accepted the file; the Import Queue finishes it a few
 seconds later, so confirm it arrived (e.g. with the Roblox Studio MCP: workspace:WaitForChild(name,
@@ -54,6 +56,11 @@ PREVIEW_TITLE = "Import Preview"
 # once the pixel there is blue (enabled: ~(51,95,255), lighter under the mouse; disabled is grey).
 # ponytail: breaks if Roblox moves the button; re-measure.
 IMPORT_BTN_FROM_BR = (85, 40)
+# Several files go to the Import Queue panel (docked, or floating as a window of that title). Its
+# Import button is the only wide, tall blue block in its top bar (file paths below are blue text).
+# ponytail: found by colour, and the panel by name; untested against a live queue, tune on first run.
+QUEUE_TITLE, QUEUE_TOP_BAR, BUTTON_MIN_W, BUTTON_MIN_H = "Import Queue", 160, 40, 12
+BATCH = 20  # files per file dialog: the File name box is one line of quoted paths
 
 STRAY_MENU, STRAY = "RBX::Studio::detail::Menu", {"RBX::Studio::detail::Menu", "SysShadow"}
 # ^ a menu left open by the last import (SysShadow is its drop shadow)
@@ -154,6 +161,49 @@ def blue(c):
     return b > 200 and b - r > 90 and b - g > 50
 
 
+def button_in(im):
+    """Centre (x, y) of the widest run of blue pixels in image `im` that's at least BUTTON_MIN_H
+    rows tall (a button, not a focus outline or link text), or None."""
+    px, best = im.load(), None
+    for y in range(im.height - BUTTON_MIN_H):
+        run = 0
+        for x in range(im.width):
+            run = run + 1 if blue(px[x, y]) else 0
+            if run >= BUTTON_MIN_W and (best is None or run > best[0]):
+                cx = x - run // 2
+                if all(blue(px[cx, y + d]) for d in range(BUTTON_MIN_H)):
+                    best = (run, cx, y + BUTTON_MIN_H // 2)
+    return best and best[1:]
+
+
+def blue_button(r):
+    """Screen centre of the enabled (blue) Import button in the top bar of rect `r`, or None."""
+    from PIL import ImageGrab
+
+    bottom = r.top + min(QUEUE_TOP_BAR, r.height())
+    im = ImageGrab.grab(bbox=(r.left, r.top, r.right, bottom), all_screens=True).convert("RGB")
+    xy = button_in(im)
+    return xy and (r.left + xy[0], r.top + xy[1])
+
+
+def find_queue(studio, pid, skip):
+    """The Import Queue panel: (UIA element, the top-level window it's in), or None."""
+    for h in windows(pid):  # floating
+        if h not in skip and uia(h).element_info.name == QUEUE_TITLE:
+            return uia(h), h
+    stack = [(studio, 0)]  # docked; skip the Explorer tree and drawn widgets, which are big or opaque
+    while stack:
+        el, d = stack.pop()
+        for c in el.children():
+            ei = c.element_info
+            aid = ei.automation_id or ""
+            if ei.name == QUEUE_TITLE or "importqueue" in aid.lower():
+                return c, studio.handle
+            if d < 6 and ei.class_name != "RBX::Studio::QEngineWidget" and "Explorer" not in aid:
+                stack.append((c, d + 1))
+    return None
+
+
 def check_file(path: str) -> str:
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
@@ -165,38 +215,50 @@ def check_file(path: str) -> str:
 
 def import_many(paths: list[str], window: str = "", allow_input: bool = True, on_file=None,
                 wait_for_click: bool = False) -> str:
-    """Import every file `paths` names (see assets.expand) into the Studio window `window` picks, one at
-    a time, stopping at the first failure. on_file(index, count, path) is called before each.
-    Returns a line per file; raises StudioError, saying what got imported before it."""
+    """Import every file `paths` names (see assets.expand) into the Studio window `window` picks:
+    the files of each folder together (up to BATCH per file dialog), stopping at the first failure.
+    on_file(index, count, names) is called before each file dialog. Returns a line per dialog;
+    raises StudioError, saying what got imported before it."""
     try:  # all checked before Studio is touched
         files = assets.expand(paths, EXTENSIONS)
     except ValueError as e:
         fail(str(e))
-    done = []
-    for i, f in enumerate(files):
+    folders = {}
+    for f in files:
+        folders.setdefault(os.path.dirname(f), []).append(f)
+    groups = [fs[i:i + BATCH] for fs in folders.values() for i in range(0, len(fs), BATCH)]
+    done, n = [], 0
+    for i, group in enumerate(groups):
+        names = ", ".join(map(os.path.basename, group))
         if on_file:
-            on_file(i, len(files), f)
+            on_file(n, len(files), names)
         if i:
             time.sleep(BETWEEN)
         try:
-            done.append(import_model(f, window, allow_input, wait_for_click))
+            done.append(import_files(group, window, allow_input, wait_for_click))
         except StudioError as e:
             if not done:
                 raise
-            left = files[i + 1:]
-            msg = f"imported {len(done)} of {len(files)}, then {f} failed: {e}\n" + "\n".join(done)
+            left = [f for g in groups[i + 1:] for f in g]
+            msg = f"imported {n} of {len(files)}, then {names} failed: {e}\n" + "\n".join(done)
             if left:
                 msg += "\nnot tried: " + ", ".join(left)
             raise ImportFailed(msg) from None
+        n += len(group)
     return "\n".join(done)
 
 
-def import_model(path: str, window: str = "", allow_input: bool = True, wait_for_click: bool = False) -> str:
-    """Import `path` through the importer of the Studio window `window` picks; returns a summary,
-    raises StudioError (ImportFailed once it's started). allow_input: fall back to the real mouse
-    and keyboard if Studio ignores the background ones. wait_for_click: wait up to FOCUS_WAIT s
-    for the user to click Studio when Windows won't bring it to the front."""
-    path = check_file(path)
+def import_files(paths: list[str], window: str = "", allow_input: bool = True,
+                 wait_for_click: bool = False) -> str:
+    """Import `paths` (several must share a folder) through one file dialog of the importer of
+    the Studio window `window` picks; returns a summary, raises StudioError (ImportFailed once it's
+    started). allow_input: fall back to the real mouse and keyboard if Studio ignores the
+    background ones. wait_for_click: wait up to FOCUS_WAIT s for the user to click Studio when
+    Windows won't bring it to the front."""
+    paths = [check_file(p) for p in paths]
+    if len({os.path.dirname(p) for p in paths}) != 1:
+        fail("files picked together must share a folder")
+    path = paths[0]
     focus = FOCUS_WAIT if wait_for_click else 5
     ext = os.path.splitext(path)[1].lower()
     t0 = time.time()
@@ -206,6 +268,7 @@ def import_model(path: str, window: str = "", allow_input: bool = True, wait_for
     main_h, pid = target.handle, target.pid
     # Other places' main windows in the same process aren't in the way.
     mains = {w.handle for w in found if w.pid == pid}
+    mains |= {h for h in windows(pid) if uia(h).element_info.name == QUEUE_TITLE}  # a floating queue
     others = {w.handle: w for w in found if w.handle != main_h}
 
     def check_owner(h, what):
@@ -243,8 +306,10 @@ def import_model(path: str, window: str = "", allow_input: bool = True, wait_for
     dlg = uia(dlg_h)
     combo = find_child(dlg, automation_id=FILE_EDIT_ID, control_type="ComboBox")
     edit = child(combo, control_type="Edit") if combo else child(dlg, automation_id=PICKER_EDIT_ID)
-    edit.set_edit_text(path)
+    edit.set_edit_text(path if len(paths) == 1 else " ".join(f'"{p}"' for p in paths))
     child(dlg, automation_id=FILE_OPEN_ID).invoke()
+    if len(paths) > 1:
+        return queue_import(paths, target, studio, pid, mains, dlg_h, allow_input, focus, t0)
 
     no_preview = object()
     dlg_closed = None
@@ -302,6 +367,31 @@ def import_model(path: str, window: str = "", allow_input: bool = True, wait_for
     wait_for("the import to finish (Import Preview to close)", 180, closed)
     return (f"imported {path} into {target} in {time.time() - t0:.1f}s "
             f"(import itself {time.time() - t_click:.1f}s; clicked Import {how})")
+
+
+def queue_import(paths, target, studio, pid, mains, dlg_h, allow_input, focus, t0):
+    """After the file dialog took several files: click Import in the Import Queue."""
+    wait_for("the file dialog to take the files", 30, lambda: not user32.IsWindowVisible(dlg_h))
+    el, top_h = wait_for("the Import Queue", 30, lambda: find_queue(studio, pid, mains))
+    # In front, as the button is found by its colour on screen (no mouse involved).
+    activate(target if top_h == target.handle else StudioWindow(top_h, pid, QUEUE_TITLE), focus)
+    r = el.rectangle()
+    # The button greys out while the files load.
+    bx, by = wait_for("the Import Queue's Import button to be enabled", 60, lambda: blue_button(r))
+    post_click(top_h, bx, by)
+    how = "in the background"
+    if not settles(IGNORED_AFTER, lambda: not blue(pixel(bx, by))):  # taken: it greys out
+        if not allow_input:
+            fail("Studio ignored the background click on the Import Queue's Import; the files are "
+                 "waiting there. Click Import, or allow the real mouse")
+        top = uia(top_h)
+        top.set_focus()
+        tr = top.rectangle()
+        top.click_input(coords=(bx - tr.left, by - tr.top))
+        how = "with the mouse (Studio ignored the background click)"
+    return (f"started importing {len(paths)} files from {os.path.dirname(paths[0])} into {target} in "
+            f"{time.time() - t0:.1f}s through the Import Queue (clicked Import {how}); it finishes "
+            "them from here, along with anything else that was waiting in it")
 
 
 if __name__ == "__main__":

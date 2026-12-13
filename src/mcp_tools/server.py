@@ -242,12 +242,14 @@ def studio_windows() -> str:
 @mcp.tool()
 async def studio_import(paths: list[str], ctx: Context, window: str = "", allow_input: bool = True,
                         wait_for_click: bool = False) -> str:
-    """Import files through Roblox Studio's own importer, as a person would (File > Import, then
+    """Import files through Roblox Studio's own importer, as a person would (Ctrl+M, then
     Import in the Import Preview if one comes up), leaving the importer's settings as they are:
     meshes (FBX, OBJ, GLB, GLTF), images (BMP, GIF, JPEG, PNG, TGA), audio (OGG, MP3, FLAC, WAV) and
     video (MP4, MOV). `paths`: files, and/or folders to import every such file directly inside.
-    They're imported one at a time (about 15-20 s each), stopping at the first failure; everything
-    is checked before Studio is touched. The Studio window must be in Edit mode (not playtesting)
+    Each folder's files are picked together in one file dialog (up to 20), which sends them to
+    Studio's Import Queue, whose Import button imports everything waiting there; a lone file goes
+    through the Import Preview. It stops at the first failure; everything is checked before
+    Studio is touched. The Studio window must be in Edit mode (not playtesting)
     and visible on screen, and is brought to the front. It presses Ctrl+M on the real keyboard to
     open the importer; the mouse is left alone unless Studio ignores the background clicks. With
     `allow_input` false it uses neither (File > Import through UI Automation, which only older

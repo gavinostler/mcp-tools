@@ -17,7 +17,7 @@ screenshot of Studio. Windows only.
 | `rojo_install_plugin(configure_settings=True)` | Installs that plugin (backing up the old one) and, with Studio closed, turns on Rojo's Auto Reconnect and "Unlisted PlaceId" confirmation. |
 | `studio_windows()` | The open Studio windows (one per open place), with each one's pid and log file. |
 | `upload_assets(paths, tos_check, creator="")` | After you confirm in a dialog, uploads models (FBX / GLB / GLTF / RBXM / OBJ), images, sounds and video as Roblox assets through Open Cloud, a few at a time, and returns their asset ids. No Studio window, focus or mouse. |
-| `studio_import(paths, window="", allow_input=True, wait_for_click=False)` | Imports meshes (FBX / OBJ / GLB / GLTF), images, sounds and video through Studio's importer, as a person would: files and/or whole folders, one after another. |
+| `studio_import(paths, window="", allow_input=True, wait_for_click=False)` | Imports meshes (FBX / OBJ / GLB / GLTF), images, sounds and video through Studio's importer, as a person would: files and/or whole folders, each folder's files in one go. |
 | `studio_logs(lines=50, pattern="", since_minutes=0, window="")` | The end of a Studio window's log (Output window and Studio's own messages), filtered by a regex and/or age. |
 | `studio_screenshot(window="")` | A screenshot of a Studio window, returned as an image, even if it's behind other windows. |
 | `serve_files(paths, minutes=10)` | URLs for local files on 127.0.0.1, for tools that take URLs (the Roblox Studio MCP's `upload_image`). |
@@ -124,9 +124,12 @@ Returning means the importer accepted the file; Studio's Import Queue finishes i
 later, so check it arrived (with the Studio MCP) and look at `studio_logs` before using it.
 
 **Bulk import.** `paths` is a list of files and/or folders (a folder means every supported file
-directly inside it). Everything is checked before Studio is touched, then imported one at a time
-(about 15-20 seconds each, with a pause between), reporting progress to clients that ask for it.
-It stops at the first failure and says which files were imported and which weren't tried.
+directly inside it). Everything is checked before Studio is touched. Files from the same folder
+are picked together in one file dialog (up to 20 at a time); Studio then lists them in its Import
+Queue panel instead of showing the Import Preview, and the tool clicks the queue's Import button,
+which imports everything enabled there, including anything already waiting. A lone file gets the
+Import Preview as before. It reports progress to clients that ask for it, stops at the first
+failure and says which files were imported and which weren't tried.
 
 **Your mouse and keyboard.** It opens the importer with Ctrl+M on the real keyboard, pressed only
 once the chosen Studio window is in front, so no key lands anywhere else. The file dialog goes
@@ -144,6 +147,9 @@ Limits, because Studio draws the inside of the Import Preview itself (invisible 
 - The Import button is found by its position from the window's bottom-right corner and clicked only
   once that pixel is blue (enabled). If a Studio update moves it, the tool times out rather than
   clicking anything else: update `IMPORT_BTN_FROM_BR` in `studio_import.py`.
+- The Import Queue's Import button is found by colour: the widest solid blue block in the panel's
+  top bar. The queue is found by its title, "Import Queue". If either can't be found, the tool
+  times out and the files stay in the queue for you to import.
 - It can't read importer warnings: with the button enabled it imports anyway.
 - The Studio window must be in Edit mode (check before calling: it doesn't) and visible on screen.
 - Import works on the place in Studio's active window, so the tool brings the chosen window to
