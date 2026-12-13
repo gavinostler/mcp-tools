@@ -311,7 +311,8 @@ async def upload_assets(paths: list[str], tos_check: str, ctx: Context,
     Models (FBX, GLB, GLTF, RBXM, OBJ converted to GLB), images (PNG, JPG, BMP, TGA), audio (MP3,
     OGG, WAV, FLAC) and video (MP4, MOV), 20 MB each (video more). `paths`: files, and/or folders
     to upload every such file directly inside (a folder with a mesh leaves out its images, the
-    mesh's textures). Returns JSON {path: {assetId, assetType, name, moderation} or {error}}; a
+    mesh's textures). Pass every file in one call: they upload 4 at a time, behind one
+    confirmation. Returns JSON {path: {assetId, assetType, name, moderation} or {error}}; a
     model also gets "luau": run it with the Roblox Studio MCP's execute_luau to insert it. Put
     other assets in the place with its insert_asset (assetId, assetType, assetName).
     `creator`: a user id or "group:<id>"; default ROBLOX_CREATOR, else the API key's owner.
