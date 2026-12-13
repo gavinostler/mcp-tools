@@ -127,9 +127,9 @@ later, so check it arrived (with the Studio MCP) and look at `studio_logs` befor
 **Bulk import.** `paths` is a list of files and/or folders (a folder means every supported file
 directly inside it). Everything is checked before Studio is touched. Files from the same folder
 are picked together in one file dialog (up to 20 at a time); Studio then lists them in its Import
-Queue panel instead of showing the Import Preview, and the tool clicks the queue's Import button,
-which imports everything enabled there, including anything already waiting. A lone file gets the
-Import Preview as before. It reports progress to clients that ask for it, stops at the first
+Queue panel instead of showing the Import Preview, and the tool clicks the queue's Start Import.
+It refuses if the queue already has files waiting or importing, since that button would import
+them too (or stop the running import). A lone file gets the Import Preview as before. It reports progress to clients that ask for it, stops at the first
 failure and says which files were imported and which weren't tried.
 
 **Your mouse and keyboard.** It opens the importer with Ctrl+M on the real keyboard, pressed only
@@ -148,9 +148,10 @@ Limits, because Studio draws the inside of the Import Preview itself (invisible 
 - The Import button is found by its position from the window's bottom-right corner and clicked only
   once that pixel is blue (enabled). If a Studio update moves it, the tool times out rather than
   clicking anything else: update `IMPORT_BTN_FROM_BR` in `studio_import.py`.
-- The Import Queue's Import button is found by colour: the widest solid blue block in the panel's
-  top bar. The queue is found by its title, "Import Queue". If either can't be found, the tool
-  times out and the files stay in the queue for you to import.
+- The Import Queue's Start Import button is found by colour: the widest solid blue block in the
+  panel's top bar. If it can't be found, the tool times out and the files stay in the queue for
+  you to import. The click counts as taken once the rest of the panel changes (the button becomes
+  Stop Import in the same blue), so it's never clicked twice.
 - It can't read importer warnings: with the button enabled it imports anyway.
 - The Studio window must be in Edit mode (check before calling: it doesn't) and visible on screen.
 - Import works on the place in Studio's active window, so the tool brings the chosen window to

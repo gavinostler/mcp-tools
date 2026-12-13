@@ -16,8 +16,7 @@ only presses a key while that window is in front.
 
 Drives: Ctrl+M -> file dialog (Windows' own, or RustyFiles' picker where RustyFiles replaces it)
 -> "Import Preview" window -> Import. Several files from one folder are picked together in one
-file dialog; Studio lists them in its Import Queue panel instead, whose Import button starts them
-all. A single mesh always gets the Import Preview; another kind of file may go straight from the file dialog to Studio's
+file dialog; Studio lists them in its Import Queue panel instead, where Start Import starts them. A single mesh always gets the Import Preview; another kind of file may go straight from the file dialog to Studio's
 Import Queue, and then there's nothing more to click. The importer's settings are left exactly as
 they are. Returning means the importer accepted the file; the Import Queue finishes it a few
 seconds later, so confirm it arrived (e.g. with the Roblox Studio MCP: workspace:WaitForChild(name,
@@ -56,10 +55,13 @@ PREVIEW_TITLE = "Import Preview"
 # once the pixel there is blue (enabled: ~(51,95,255), lighter under the mouse; disabled is grey).
 # ponytail: breaks if Roblox moves the button; re-measure.
 IMPORT_BTN_FROM_BR = (85, 40)
-# Several files go to the Import Queue panel (docked, or floating as a window of that title). Its
-# Import button is the only wide, tall blue block in its top bar (file paths below are blue text).
-# ponytail: found by colour, and the panel by name; untested against a live queue, tune on first run.
-QUEUE_TITLE, QUEUE_TOP_BAR, BUTTON_MIN_W, BUTTON_MIN_H = "Import Queue", 160, 40, 12
+# Several files go to the Import Queue panel (a dock panel, id ending "rbxm_Import Queue", or
+# floating as a window of that title). Its button is the only wide, tall blue block in its top bar
+# (file paths below are blue text): "Start Import" (dim when nothing's enabled), then "Stop Import"
+# in the same blue while importing, so a click is seen as taken by the rest of the panel changing.
+# ponytail: the button's found by colour; tune BUTTON_MIN_* if Studio restyles it.
+QUEUE_TITLE, QUEUE_ID = "Import Queue", "rbxm_Import Queue"
+QUEUE_TOP_BAR, BUTTON_MIN_W, BUTTON_MIN_H = 160, 40, 12
 BATCH = 20  # files per file dialog: the File name box is one line of quoted paths
 
 STRAY_MENU, STRAY = "RBX::Studio::detail::Menu", {"RBX::Studio::detail::Menu", "SysShadow"}
@@ -176,14 +178,23 @@ def button_in(im):
     return best and best[1:]
 
 
-def blue_button(r):
-    """Screen centre of the enabled (blue) Import button in the top bar of rect `r`, or None."""
+def grab(r):
     from PIL import ImageGrab
 
-    bottom = r.top + min(QUEUE_TOP_BAR, r.height())
-    im = ImageGrab.grab(bbox=(r.left, r.top, r.right, bottom), all_screens=True).convert("RGB")
-    xy = button_in(im)
+    return ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True).convert("RGB")
+
+
+def blue_button(r):
+    """Screen centre of the enabled (blue) button in the top bar of the queue at rect `r`, or None."""
+    im = grab(r)
+    xy = button_in(im.crop((0, 0, im.width, min(QUEUE_TOP_BAR, im.height))))
     return xy and (r.left + xy[0], r.top + xy[1])
+
+
+def rows(r, by):
+    """The queue at rect `r` as on screen, below its top bar (whose button is at height `by`)."""
+    im = grab(r)
+    return im.crop((0, by - r.top + 30, im.width, im.height)).tobytes()
 
 
 def find_queue(studio, pid, skip):
@@ -197,7 +208,7 @@ def find_queue(studio, pid, skip):
         for c in el.children():
             ei = c.element_info
             aid = ei.automation_id or ""
-            if ei.name == QUEUE_TITLE or "importqueue" in aid.lower():
+            if aid.endswith(QUEUE_ID):
                 return c, studio.handle
             if d < 6 and ei.class_name != "RBX::Studio::QEngineWidget" and "Explorer" not in aid:
                 stack.append((c, d + 1))
@@ -297,6 +308,13 @@ def import_files(paths: list[str], window: str = "", allow_input: bool = True,
                                         top_level_only=True, visible_only=True)
     old_pickers = set(pickers())
 
+    if len(paths) > 1:  # its button would import what's waiting there too, or stop a running import
+        activate(target, focus)  # on screen, to read the button
+        q = find_queue(studio, pid, mains)
+        if q and blue_button(q[0].rectangle()):
+            fail("Studio's Import Queue already has files waiting or importing; let it finish or "
+                 "clear it first")
+
     open_importer(studio, target, allow_input, focus)
 
     dlg_h = wait_for("the importer's file dialog", 15, lambda: findwindows.find_windows(
@@ -377,10 +395,14 @@ def queue_import(paths, target, studio, pid, mains, dlg_h, allow_input, focus, t
     activate(target if top_h == target.handle else StudioWindow(top_h, pid, QUEUE_TITLE), focus)
     r = el.rectangle()
     # The button greys out while the files load.
-    bx, by = wait_for("the Import Queue's Import button to be enabled", 60, lambda: blue_button(r))
+    bx, by = wait_for("the Import Queue's Start Import button to be enabled", 60, lambda: blue_button(r))
+    time.sleep(1)  # the rows settle
+    before = rows(r, by)
     post_click(top_h, bx, by)
     how = "in the background"
-    if not settles(IGNORED_AFTER, lambda: not blue(pixel(bx, by))):  # taken: it greys out
+    # Taken: the rows start importing (status, progress bar). The button turns into Stop Import, in
+    # the same blue, so it can't tell; and it mustn't be clicked again.
+    if not settles(IGNORED_AFTER, lambda: rows(r, by) != before):
         if not allow_input:
             fail("Studio ignored the background click on the Import Queue's Import; the files are "
                  "waiting there. Click Import, or allow the real mouse")
@@ -390,8 +412,8 @@ def queue_import(paths, target, studio, pid, mains, dlg_h, allow_input, focus, t
         top.click_input(coords=(bx - tr.left, by - tr.top))
         how = "with the mouse (Studio ignored the background click)"
     return (f"started importing {len(paths)} files from {os.path.dirname(paths[0])} into {target} in "
-            f"{time.time() - t0:.1f}s through the Import Queue (clicked Import {how}); it finishes "
-            "them from here, along with anything else that was waiting in it")
+            f"{time.time() - t0:.1f}s through the Import Queue (clicked Start Import {how}); it "
+            "finishes them from here")
 
 
 if __name__ == "__main__":
