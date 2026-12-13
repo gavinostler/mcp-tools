@@ -37,6 +37,7 @@ for name, args, res in [
     ("GetWindowThreadProcessId", [H, ctypes.c_void_p], wintypes.DWORD),
     ("AttachThreadInput", [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL], wintypes.BOOL),
     ("IsIconic", [H], wintypes.BOOL),
+    ("IsWindowVisible", [H], wintypes.BOOL),
     ("ShowWindow", [H, ctypes.c_int], wintypes.BOOL),
     ("GetAncestor", [H, wintypes.UINT], H),
     ("PostMessageW", [H, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], wintypes.BOOL),
@@ -104,7 +105,8 @@ def activate(w: StudioWindow, timeout: float = 5) -> None:
     end = time.time() + timeout
     while user32.GetForegroundWindow() != h:
         if time.time() > end:
-            raise StudioError(f"couldn't bring {w} to the front; click it once, then try again")
+            raise StudioError(f"couldn't bring {w} to the front within {timeout:.0f}s; click it, then try "
+                              "again (or let it wait for the click)")
         # Windows only lets the foreground window's thread hand the foreground on, so borrow it.
         fg = user32.GetForegroundWindow()
         fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0

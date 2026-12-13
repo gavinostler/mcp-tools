@@ -17,7 +17,7 @@ screenshot of Studio. Windows only.
 | `rojo_install_plugin(configure_settings=True)` | Installs that plugin (backing up the old one) and, with Studio closed, turns on Rojo's Auto Reconnect and "Unlisted PlaceId" confirmation. |
 | `studio_windows()` | The open Studio windows (one per open place), with each one's pid and log file. |
 | `upload_assets(paths, tos_check, creator="")` | After you confirm in a dialog, uploads models (FBX / GLB / GLTF / RBXM / OBJ), images, sounds and video as Roblox assets through Open Cloud, a few at a time, and returns their asset ids. No Studio window, focus or mouse. |
-| `studio_import(paths, window="", allow_input=True)` | Imports meshes (FBX / OBJ / GLB / GLTF), images, sounds and video through Studio's importer, as a person would: files and/or whole folders, one after another. |
+| `studio_import(paths, window="", allow_input=True, wait_for_click=False)` | Imports meshes (FBX / OBJ / GLB / GLTF), images, sounds and video through Studio's importer, as a person would: files and/or whole folders, one after another. |
 | `studio_logs(lines=50, pattern="", since_minutes=0, window="")` | The end of a Studio window's log (Output window and Studio's own messages), filtered by a regex and/or age. |
 | `studio_screenshot(window="")` | A screenshot of a Studio window, returned as an image, even if it's behind other windows. |
 | `serve_files(paths, minutes=10)` | URLs for local files on 127.0.0.1, for tools that take URLs (the Roblox Studio MCP's `upload_image`). |
@@ -114,8 +114,8 @@ lists what it will upload and asks for `y` at the terminal.
 
 ## Studio import
 
-`studio_import` drives Studio's UI with Windows UI Automation: File > Import, the file dialog, then
-Import in the Import Preview, leaving your importer settings as they are (so "Upload to Roblox"
+`studio_import` drives Studio's UI: Ctrl+M, the file dialog (Windows' own, or RustyFiles' picker
+where RustyFiles replaces it), then Import in the Import Preview, leaving your importer settings as they are (so "Upload to Roblox"
 etc. behave as when you import by hand). It takes everything in the dialog's "All Supported Files": meshes (`.fbx .obj .gltf .glb`), images
 (`.bmp .gif .jpeg .jpg .png .tga`), audio (`.ogg .mp3 .flac .wav`) and video (`.mp4 .mov`). A mesh
 always gets the Import Preview; if another kind of file gets none within 15 seconds of the file
@@ -128,13 +128,16 @@ directly inside it). Everything is checked before Studio is touched, then import
 (about 15-20 seconds each, with a pause between), reporting progress to clients that ask for it.
 It stops at the first failure and says which files were imported and which weren't tried.
 
-**Your mouse and keyboard.** The menu and file dialog go through UI Automation, and Import is
-clicked by posting mouse messages to the Import Preview, so the real pointer doesn't move. If
-Studio ignores that click (nothing happens within 5 seconds), it clicks with the real mouse; with
-`allow_input=False` it cancels that import and fails instead. A menu left open by an earlier
-import is closed the same way, with a real Esc only as the fallback. The result says how Import was
-clicked. Studio's window (then the Import Preview) does still come to the front, since File >
-Import works on the active window.
+**Your mouse and keyboard.** It opens the importer with Ctrl+M on the real keyboard, pressed only
+once the chosen Studio window is in front, so no key lands anywhere else. The file dialog goes
+through UI Automation, and Import is clicked by posting mouse messages to the Import Preview, so
+the real pointer doesn't move. If Studio ignores that click (nothing happens within 5 seconds), it
+clicks with the real mouse. With `allow_input=False` it uses neither: it opens File > Import
+through UI Automation, which only older Studio builds allow (newer ones draw the menu
+themselves), and fails rather than click with the real mouse. A menu left open by an earlier import
+is closed the same way, with a real Esc only as the fallback. The result says how Import was
+clicked. Studio's window (then the Import Preview) does still come to the front, since Import
+works on the active window.
 
 Limits, because Studio draws the inside of the Import Preview itself (invisible to UI Automation):
 
@@ -143,14 +146,15 @@ Limits, because Studio draws the inside of the Import Preview itself (invisible 
   clicking anything else: update `IMPORT_BTN_FROM_BR` in `studio_import.py`.
 - It can't read importer warnings: with the button enabled it imports anyway.
 - The Studio window must be in Edit mode (check before calling: it doesn't) and visible on screen.
-- File > Import works on the place in Studio's active window, so the tool brings the chosen window
-  to the front first, and fails if Windows won't let it. If the file dialog or Import Preview still
+- Import works on the place in Studio's active window, so the tool brings the chosen window to
+  the front first, and fails if Windows won't let it. With `wait_for_click=True` it waits up to
+  2 minutes for you to click Studio instead. If the file dialog or Import Preview still
   turns out to belong to another place's window, it cancels it and fails rather than importing
   into the wrong place.
 - Leave a few seconds between separate `studio_import` calls (a bulk import pauses by itself).
 
 It also works without the server:
-`python -m mcp_tools.studio_import <file or folder>... [--window W] [--no-input]`.
+`python -m mcp_tools.studio_import <file or folder>... [--window W] [--no-input] [--wait-for-click]`.
 
 ## Checking the result
 

@@ -240,20 +240,23 @@ def studio_windows() -> str:
 
 
 @mcp.tool()
-async def studio_import(paths: list[str], ctx: Context, window: str = "", allow_input: bool = True) -> str:
+async def studio_import(paths: list[str], ctx: Context, window: str = "", allow_input: bool = True,
+                        wait_for_click: bool = False) -> str:
     """Import files through Roblox Studio's own importer, as a person would (File > Import, then
     Import in the Import Preview if one comes up), leaving the importer's settings as they are:
     meshes (FBX, OBJ, GLB, GLTF), images (BMP, GIF, JPEG, PNG, TGA), audio (OGG, MP3, FLAC, WAV) and
     video (MP4, MOV). `paths`: files, and/or folders to import every such file directly inside.
     They're imported one at a time (about 15-20 s each), stopping at the first failure; everything
     is checked before Studio is touched. The Studio window must be in Edit mode (not playtesting)
-    and visible on screen, and is brought to the front. The mouse and keyboard are left alone
-    unless Studio ignores the background clicks; then it uses the real ones, or with
-    `allow_input` false cancels that import and fails instead. Returning means the importer
+    and visible on screen, and is brought to the front. It presses Ctrl+M on the real keyboard to
+    open the importer; the mouse is left alone unless Studio ignores the background clicks. With
+    `allow_input` false it uses neither (File > Import through UI Automation, which only older
+    Studio builds allow) and fails instead. Returning means the importer
     accepted the files: Studio's Import Queue finishes them a few seconds later, so check they
     arrived before using them, and check studio_logs for import errors.
     `window`: which Studio window, if several are open: a place name, part of a title, or a pid
-    (see studio_windows)."""
+    (see studio_windows). `wait_for_click`: if Windows won't let Studio be brought to the front,
+    wait up to 2 minutes for the user to click it instead of failing (tell them to)."""
     _need_windows()
     from .studio_import import import_many
 
@@ -264,7 +267,7 @@ async def studio_import(paths: list[str], ctx: Context, window: str = "", allow_
             pass
 
     return await anyio.to_thread.run_sync(
-        functools.partial(_studio, import_many, paths, window, allow_input, on_file))
+        functools.partial(_studio, import_many, paths, window, allow_input, on_file, wait_for_click))
 
 
 class _Confirm(BaseModel):
